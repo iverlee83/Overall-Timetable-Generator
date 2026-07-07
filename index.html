@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Overall Timetable Generator — St. Hilary's School</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+<style>
+:root { --navy:#1f3a5f; --gold:#c9a227; --line:#d7dce3; --alt:#f4f6f9; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",Arial,sans-serif; color:#222; background:#fff; }
+header { background:var(--navy); color:#fff; padding:14px 20px; display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+header h1 { font-size:19px; margin:0; }
+header .sub { color:#cfd8e6; font-size:12.5px; }
+#setup { padding:16px 20px; background:#eef1f5; border-bottom:1px solid var(--line); display:flex; gap:24px; flex-wrap:wrap; align-items:flex-end; }
+.field label { display:block; font-size:12px; font-weight:600; color:var(--navy); margin-bottom:4px; }
+.field input[type=file] { font-size:12.5px; }
+.ok { color:#1c7c33; font-size:12px; font-weight:600; margin-left:6px; }
+.campus { display:flex; gap:6px; }
+.campus button { border:1px solid var(--line); background:#fff; padding:7px 16px; border-radius:6px; cursor:pointer; font-weight:600; color:var(--navy); font-size:14px; }
+.campus button.sel { background:var(--gold); border-color:var(--gold); color:#fff; }
+#genBtn { background:var(--navy); color:#fff; border:none; padding:9px 26px; border-radius:6px; font-size:14px; font-weight:700; cursor:pointer; }
+#genBtn:disabled { background:#9aa7b8; cursor:not-allowed; }
+#dlBtn { background:var(--gold); color:#fff; border:none; padding:9px 26px; border-radius:6px; font-size:14px; font-weight:700; cursor:pointer; }
+#msg { padding:8px 20px; font-size:12.5px; color:#a33; }
+.tabs { display:flex; gap:6px; padding:10px 20px; background:#eef1f5; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:30; }
+.tab { border:1px solid var(--line); background:#fff; padding:7px 18px; border-radius:6px; cursor:pointer; font-size:14px; font-weight:600; color:var(--navy); }
+.tab.active { background:var(--navy); color:#fff; border-color:var(--navy); }
+.panel { display:none; overflow:auto; max-height:calc(100vh - 190px); }
+.panel.show { display:block; }
+table { border-collapse:separate; border-spacing:0; font-size:12px; }
+th,td { border-right:1px solid var(--line); border-bottom:1px solid var(--line); padding:4px 6px; text-align:center; white-space:nowrap; }
+thead th { position:sticky; top:0; background:var(--navy); color:#fff; z-index:20; font-size:12px; padding:6px; }
+th.corner { left:0; z-index:25; }
+th.corner2 { left:64px; z-index:25; }
+.clshdr { background:#2c4d7c; min-width:74px; }
+.cphdr { background:#7a6512; min-width:80px; font-size:11px; }
+.cphdr span { font-weight:400; font-size:10px; color:#f4e6b8; }
+.thdr { background:#3d5a80; min-width:46px; font-size:11px; }
+.thdr span { font-weight:400; font-size:10px; color:#cfd8e6; }
+td.rowhdr { position:sticky; left:0; background:var(--navy); color:#fff; font-weight:600; z-index:10; min-width:64px; }
+td.rowtime { position:sticky; left:64px; background:#eef1f5; color:#444; z-index:10; font-size:11px; min-width:86px; }
+tbody tr:nth-child(even) td.cell { background:var(--alt); }
+.subj { font-weight:600; color:var(--navy); }
+.tch { color:#666; font-size:11px; }
+.cpcell .subj { color:#7a6512; }
+.tcls { font-weight:600; color:var(--navy); }
+.tcp { font-weight:700; color:#7a6512; }
+footer { padding:10px 20px; color:#888; font-size:11px; }
+@media print { #setup,.tabs,#msg{display:none} .panel{display:block; max-height:none; overflow:visible} }
+</style>
+</head>
+<body>
+<header>
+  <h1>St. Hilary&rsquo;s School (Primary) — Overall Timetable Generator</h1>
+  <span class="sub">Upload the Teacher Timetable + Teaching Roster, choose a campus, then Generate. Reading 8:35–8:55 · CP = co-planning</span>
+</header>
+
+<div id="setup">
+  <div class="field">
+    <label>1. Teacher Timetable (.xlsx)</label>
+    <input type="file" id="ttFile" accept=".xlsx,.xlsm"><span class="ok" id="ttOk"></span>
+  </div>
+  <div class="field">
+    <label>2. Teaching Roster (.xlsx)</label>
+    <input type="file" id="roFile" accept=".xlsx,.xlsm"><span class="ok" id="roOk"></span>
+  </div>
+  <div class="field">
+    <label>3. Campus</label>
+    <div class="campus" id="campus">
+      <button data-c="TP" class="sel">TP</button>
+      <button data-c="MK">MK</button>
+      <button data-c="DH">DH</button>
+    </div>
+  </div>
+  <button id="genBtn" disabled>Generate</button>
+  <button id="dlBtn" style="display:none">Download Excel</button>
+</div>
+<div id="msg"></div>
+<div class="tabs" id="tabs" style="display:none"></div>
+<div id="panels"></div>
+<footer id="foot"></footer>
+
+<script>
+"use strict";
+const DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday"];
+const TIMES = { R:"8:35–8:55", L1:"8:55–9:30", L2:"9:30–10:05", L3:"10:20–10:55",
+                L4:"10:55–11:30", L5:"11:45–12:20", L6:"12:20–12:55" };
+function timeOf(day, s){
+  if (TIMES[s]) return TIMES[s];
+  if (day==="Wednesday"||day==="Friday")
+    return {L7:"13:35–14:10", L8:"14:10–14:45", L9:"14:45–15:25"}[s];
+  return {L7:"13:35–14:15", L8:"14:15–14:50", L9:"14:50–15:25"}[s];
+}
+let ttWB=null, roWB=null, campusSel="TP", GEN=null;
+
+const $ = id => document.getElementById(id);
+function readFile(inp, cb){
+  const f = inp.files[0]; if(!f) return;
+  const r = new FileReader();
+  r.onload = e => cb(XLSX.read(new Uint8Array(e.target.result), {type:"array"}));
+  r.readAsArrayBuffer(f);
+}
+$("ttFile").addEventListener("change", ()=>readFile($("ttFile"), wb=>{ttWB=wb; $("ttOk").textContent="✓ "+wb.SheetNames.length+" sheets"; ready();}));
+$("roFile").addEventListener("change", ()=>readFile($("roFile"), wb=>{roWB=wb; $("roOk").textContent="✓ loaded"; ready();}));
+function ready(){ $("genBtn").disabled = !(ttWB && roWB); }
+document.querySelectorAll("#campus button").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll("#campus button").forEach(x=>x.classList.remove("sel"));
+  b.classList.add("sel"); campusSel=b.dataset.c;
+}));
+
+/* ---------- sheet helpers ---------- */
+function sheetVals(ws){
+  // returns {raw(r,c), val(r,c) with merged fill}  (1-based r,c)
+  const raw = (r,c)=>{
+    const cell = ws[XLSX.utils.encode_cell({r:r-1,c:c-1})];
+    return cell ? cell.v : null;
+  };
+  const mf = {};
+  (ws["!merges"]||[]).forEach(m=>{
+    const v = raw(m.s.r+1, m.s.c+1);
+    if (v===null||v===undefined) return;
+    for(let rr=m.s.r+1; rr<=m.e.r+1; rr++)
+      for(let cc=m.s.c+1; cc<=m.e.c+1; cc++) mf[rr+","+cc]=v;
+  });
+  const val = (r,c)=>{ const v = raw(r,c); return (v===null||v===undefined) ? (mf[r+","+c] ?? null) : v; };
+  return {raw, val};
+}
+const S = v => v===null||v===undefined ? "" : String(v).trim();
+
+/* ---------- roster ---------- */
+function parseRoster(wb){
+  // returns {classes:{TP:[..],MK:[..],DH:[..]}, hrt:{cls:[t1,t2]}}
+  const out = {classes:{TP:[],MK:[],DH:[]}, hrt:{}};
+  for (const sn of wb.SheetNames){
+    const ws = wb.Sheets[sn];
+    const rows = XLSX.utils.sheet_to_json(ws, {header:1, defval:null});
+    let hdr=-1, cCam=-1, cCls=-1, cHr=[];
+    for (let i=0;i<Math.min(rows.length,10);i++){
+      const r = rows[i]||[];
+      for (let j=0;j<r.length;j++){
+        const t = S(r[j]).toLowerCase();
+        if (t==="campus") cCam=j;
+        if (t==="class") cCls=j;
+        if (t==="hr") cHr.push(j);
+      }
+      if (cCam>=0 && cCls>=0){ hdr=i; break; }
+      cCam=-1; cCls=-1; cHr=[];
+    }
+    if (hdr<0) continue;
+    for (let i=hdr+1;i<rows.length;i++){
+      const r = rows[i]||[];
+      const cam = S(r[cCam]), cls = S(r[cCls]);
+      if (!cam || !cls || !out.classes[cam]) continue;
+      out.classes[cam].push(cls);
+      out.hrt[cls] = cHr.map(j=>S(r[j])).filter(x=>x);
+    }
+    if (out.classes.TP.length||out.classes.MK.length||out.classes.DH.length) return out;
+  }
+  return out;
+}
+
+/* ---------- teacher timetable ---------- */
+function parseTimetable(wb, clsSet){
+  const grid={}, cp={}, tgrid={}, names={};
+  DAYS.forEach(d=>{grid[d]={}; cp[d]={}; tgrid[d]={};});
+  const CLS_RE = /^([1-6][A-H])\s*\/\s*(.+)$/;
+  const CLS_RE2 = /^([1-6][A-H])\s+(.+)$/;
+
+  for (const tn of wb.SheetNames){
+    const ws = wb.Sheets[tn];
+    const {raw, val} = sheetVals(ws);
+    // teacher full name: row 3, cols 10-20, first string without "Teacher"
+    for (let c=10;c<=20;c++){
+      const v = S(raw(3,c));
+      if (v && !/teacher/i.test(v)){ names[tn]=v; break; }
+    }
+    // day header row
+    let dayCols=null;
+    for (let r=1;r<=9;r++){
+      const found={};
+      for (let c=1;c<=19;c++){ const v=S(raw(r,c)); if (DAYS.includes(v)) found[v]=c; }
+      if (Object.keys(found).length>=4){ dayCols=found; break; }
+    }
+    if (!dayCols) continue;
+    // lesson rows + reading row
+    const lessonRows={}; let readingRow=null;
+    for (let r=1;r<=40;r++){
+      const a = raw(r,1);
+      if (typeof a==="number" && a>=1 && a<=9) lessonRows[a]=r;
+      const b = S(raw(r,2));
+      if (b.startsWith("08:35")) readingRow=r;
+    }
+    // data column per day: raw anchors only, candidates (label, label-1)
+    const labelCols = new Set(Object.values(dayCols));
+    const dcol={};
+    for (const [day,lc] of Object.entries(dayCols)){
+      let best=lc, bestn=-1;
+      for (const c of [lc, lc-1]){
+        if (c<3 || (c!==lc && labelCols.has(c))) continue;
+        let n=0;
+        for (const r of Object.values(lessonRows)) if (S(raw(r,c))) n++;
+        if (n>bestn){ best=c; bestn=n; }
+      }
+      dcol[day]=best;
+    }
+    const slotText=(day,r)=>{
+      const c=dcol[day]; const parts=[];
+      for (const rr of [r, r+1]){
+        if (rr!==r){
+          const a=raw(rr,1), b=S(raw(rr,2));
+          if (typeof a==="number" || /\d{2}:\d{2}/.test(b)) break;
+        }
+        const s=S(val(rr,c));
+        if (s && !parts.includes(s)) parts.push(s);
+      }
+      return parts.join(" ").trim();
+    };
+    const handle=(day,slot,text)=>{
+      if (!text) return;
+      text = text.replace(/\n/g," ").replace(/^[*#\s]+/,"").trim();
+      // Wed/Fri PM block (L7-L9) is often merged: reassign slot by content hints.
+      if ((day==="Wednesday"||day==="Friday") && /^L[789]$/.test(slot)){
+        if (/study\s*hall/i.test(text)) slot="L9";                 // Study Hall = Lesson 9
+        else if (text.includes("14:10-14:45")) slot="L8";
+        else if (text.includes("14:45-15:25")) slot="L9";
+        else if (text.includes("13:35-14:10")) slot="L7";
+      }
+      // strip time hints like (14:45-15:25)
+      text = text.replace(/\(\s*\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\s*\)/g," ").replace(/\s+/g," ").trim();
+      if (!text) return;
+      const low = text.toLowerCase();
+      if (/^\d{1,2}\/\d{1,2}\s*\(/.test(text)) return;            // date-rotation lists
+      const mg = text.match(/^(GSH|G\.S\.H\.?)\s+((?:[1-6][A-H]\s*\/?\s*)+)/i);
+      if (mg){
+        (mg[2].match(/[1-6][A-H]/g)||[]).forEach(cls=>{
+          if (clsSet.has(cls)){
+            (grid[day][slot] ??= {});
+            const arr = (grid[day][slot][cls] ??= []);
+            if (!arr.some(e=>e[0]===tn)) arr.push([tn,"GSH"]);
+            (tgrid[day][tn] ??= {})[slot]=cls;
+          }
+        });
+        return;
+      }
+      if (low.includes("co-plan")||low.includes("coplan")){
+        const arr = (cp[day][slot] ??= []);
+        if (!arr.some(e=>e[0]===tn)) arr.push([tn, text]);
+        (tgrid[day][tn] ??= {})[slot]="CP";
+        return;
+      }
+      let m = text.match(CLS_RE) || text.match(CLS_RE2);
+      if (m && clsSet.has(m[1])){
+        (grid[day][slot] ??= {});
+        const arr = (grid[day][slot][m[1]] ??= []);
+        if (!arr.some(e=>e[0]===tn)) arr.push([tn, m[2].replace(/\s+/g," ").trim()]);
+        (tgrid[day][tn] ??= {})[slot]=m[1];
+        return;
+      }
+      if (/(ole|cca|remedial|assembly|duty|meeting)/.test(low)){
+        (tgrid[day][tn] ??= {});
+        if (!tgrid[day][tn][slot]) tgrid[day][tn][slot]=text.slice(0,30);
+      }
+    };
+    for (const day of Object.keys(dayCols)){
+      if (readingRow) handle(day,"R",slotText(day,readingRow));
+      for (const [ln,r] of Object.entries(lessonRows)){
+        // Wed/Fri PM: L8/L9 content sits one row ABOVE the numbered row
+        // (L7=row of "7", L8=row of "8" minus 1, L9=row of "9" minus 1)
+        let rr = Number(r);
+        if ((day==="Wednesday"||day==="Friday") && Number(ln)>=8) rr -= 1;
+        handle(day,"L"+ln,slotText(day,rr));
+      }
+    }
+  }
+  return {grid, cp, tgrid, names};
+}
+
+/* ---------- render ---------- */
+const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
+function generate(){
+  $("msg").textContent="";
+  try{
+    const roster = parseRoster(roWB);
+    const classes = roster.classes[campusSel];
+    if (!classes.length) throw new Error("No "+campusSel+" classes found in the roster file. Check it has Campus / Class / HR columns.");
+    const clsSet = new Set(classes);
+    const D = parseTimetable(ttWB, clsSet);
+
+    // teacher set + order
+    const tpT = new Set();
+    DAYS.forEach(d=>Object.entries(D.tgrid[d]).forEach(([t,sl])=>{
+      if (Object.values(sl).some(v=>clsSet.has(v))) tpT.add(t);
+    }));
+    const order=[];
+    classes.forEach(cls=>(roster.hrt[cls]||[]).forEach(t=>{ if(t && !order.includes(t)) order.push(t); }));
+    const rest=[...tpT].filter(t=>!order.includes(t)).sort();
+    const teachers=order.concat(rest);
+    const hrtOf={};
+    Object.entries(roster.hrt).forEach(([cls,ts])=>ts.forEach(t=>{ if(!(t in hrtOf)) hrtOf[t]=cls; }));
+
+    // CP groups (teachers of this campus only)
+    const norm = s=>{ const t=s.replace(/\s+/g," ").trim(); return t.charAt(0).toUpperCase()+t.slice(1); };
+    const cpG={};
+    DAYS.forEach(d=>{
+      cpG[d]={};
+      Object.entries(D.cp[d]).forEach(([slot,ents])=>ents.forEach(([t,lab])=>{
+        if (!tpT.has(t)) return;
+        const k=norm(lab);
+        ((cpG[d][k] ??= {})[slot] ??= []).push(t);
+      }));
+    });
+
+    // slots per day: default cutoff, extended if data exists beyond
+    const slotsFor = day=>{
+      let max = (day==="Wednesday"||day==="Friday") ? 9 : 7;
+      for (let l=max+1; l<=9; l++){
+        const s="L"+l;
+        const has = (D.grid[day][s] && Object.keys(D.grid[day][s]).length) ||
+                    Object.values(cpG[day]).some(g=>g[s]) ||
+                    teachers.some(t=>D.tgrid[day][t] && clsSet.has(D.tgrid[day][t][s]));
+        if (has) max=l;
+      }
+      return ["R"].concat(Array.from({length:max},(_,i)=>"L"+(i+1)));
+    };
+
+    const classCell=(day,slot,cls)=>{
+      const ents=(D.grid[day][slot]||{})[cls];
+      if (!ents) return "<td class='cell'></td>";
+      const subs=[],ts=[];
+      ents.forEach(([t,subj])=>{ if(!subs.includes(subj))subs.push(subj); if(!ts.includes(t))ts.push(t); });
+      const title=ts.map(t=>t+" — "+(D.names[t]||"")).join("; ");
+      return `<td class='cell' title="${esc(title)}"><div class='subj'>${esc(subs.join(" / "))}</div><div class='tch'>${esc(ts.join("/"))}</div></td>`;
+    };
+    const teacherCell=(day,slot,t)=>{
+      const v=(D.tgrid[day][t]||{})[slot];
+      if (!v) return "<td class='cell'></td>";
+      if (clsSet.has(v)) return `<td class='cell tcls'>${esc(v)}</td>`;
+      if (v==="CP") return "<td class='cell tcp'>CP</td>";
+      return `<td class='cell' title="${esc(v)}">${esc(v.slice(0,12))}</td>`;
+    };
+
+    GEN = {campus:campusSel, classes, teachers, cpG, D, hrtOf,
+           slots:Object.fromEntries(DAYS.map(d=>[d, slotsFor(d)]))};
+    $("dlBtn").style.display="inline-block";
+
+    let tabs="", panels="";
+    DAYS.forEach(day=>{
+      const gl=Object.keys(cpG[day]).sort();
+      let h=`<table><thead><tr><th class='corner'>Lesson</th><th class='corner corner2'>Time</th>`;
+      classes.forEach(c=>h+=`<th class='clshdr'>${esc(c)}</th>`);
+      gl.forEach(g=>h+=`<th class='cphdr' title="${esc(g)}">CP<br><span>${esc(g.replace(/ co-?plan/i,""))}</span></th>`);
+      teachers.forEach(t=>h+=`<th class='thdr' title="${esc(D.names[t]||"")}"><div>${esc(t)}</div><span>${esc(hrtOf[t]||"–")}</span></th>`);
+      h+="</tr></thead><tbody>";
+      slotsFor(day).forEach(s=>{
+        h+=`<tr><td class='rowhdr'>${s==="R"?"Reading":"Lesson "+s.slice(1)}</td><td class='rowtime'>${timeOf(day,s)}</td>`;
+        classes.forEach(c=>h+=classCell(day,s,c));
+        gl.forEach(g=>{
+          const ts=cpG[day][g][s];
+          h+= ts ? `<td class='cell cpcell' title="${esc(ts.map(t=>t+" — "+(D.names[t]||"")).join("; "))}"><div class='subj'>CP</div><div class='tch'>${esc(ts.join("/"))}</div></td>`
+                 : "<td class='cell'></td>";
+        });
+        teachers.forEach(t=>h+=teacherCell(day,s,t));
+        h+="</tr>";
+      });
+      h+="</tbody></table>";
+      tabs+=`<button class='tab' data-day='${day}'>${day}</button>`;
+      panels+=`<div class='panel' id='p-${day}'>${h}</div>`;
+    });
+    $("tabs").innerHTML=tabs; $("tabs").style.display="flex";
+    $("panels").innerHTML=panels;
+    $("foot").textContent=`${campusSel} campus · ${classes.length} classes · ${teachers.length} teachers. Hover a cell for full names. Afternoon blanks = whole-school CCA / OLE slots; date-rotation CCA lists are excluded.`;
+    const tb=document.querySelectorAll(".tab");
+    tb.forEach(b=>b.addEventListener("click",()=>{
+      tb.forEach(x=>x.classList.remove("active"));
+      document.querySelectorAll(".panel").forEach(p=>p.classList.remove("show"));
+      b.classList.add("active"); $("p-"+b.dataset.day).classList.add("show");
+    }));
+    tb[0].click();
+  }catch(err){ $("msg").textContent="Error: "+err.message; }
+}
+$("genBtn").addEventListener("click", generate);
+
+/* ---------- Excel download (MK overall timetable format) ---------- */
+function downloadExcel(){
+  if (!GEN) return;
+  const {campus, classes, teachers, cpG, D, hrtOf} = GEN;
+  const wb = XLSX.utils.book_new();
+
+  // style helpers
+  const bd = st => ({style:st, color:{rgb:"000000"}});
+  const thin = {top:bd("thin"),bottom:bd("thin"),left:bd("thin"),right:bd("thin")};
+  const medLR = {top:bd("thin"),bottom:bd("thin"),left:bd("medium"),right:bd("medium")};
+  const ctr = {horizontal:"center", vertical:"center", wrapText:true};
+  const ST = {
+    title:   {font:{name:"Aptos Narrow",sz:50}, fill:{patternType:"solid",fgColor:{rgb:"FFC000"}}, alignment:ctr, border:thin},
+    clsRow2: {font:{name:"Aptos Narrow",sz:20}, fill:{patternType:"solid",fgColor:{rgb:"FFC000"}}, alignment:ctr, border:thin},
+    cpMark:  {font:{name:"Times New Roman",sz:14}, alignment:ctr, border:thin},
+    hdrA:    {font:{name:"Arial",sz:12}, alignment:{horizontal:"left",vertical:"top",wrapText:true}, border:{top:bd("medium"),bottom:bd("thin"),left:bd("medium"),right:bd("medium")}},
+    hdrBig:  {font:{name:"Arial",sz:20}, alignment:ctr, border:thin},
+    clsHdr:  {font:{name:"Arial",sz:40}, alignment:ctr, border:thin},
+    rowLbl:  {font:{name:"Times New Roman",sz:18,bold:true}, alignment:ctr, border:medLR},
+    subj:    {font:{name:"Arial",sz:14,bold:true}, alignment:ctr, border:thin},
+    abbr:    {font:{name:"Arial",sz:12}, alignment:ctr, border:thin},
+    name:    {font:{name:"Arial",sz:12}, alignment:ctr, border:thin},
+    cpCell:  {font:{name:"Times New Roman",sz:10}, alignment:ctr, border:thin},
+    tHdrCls: {font:{name:"Arial",sz:12,bold:true}, alignment:ctr, border:thin},
+    tHdr:    {font:{name:"Arial",sz:12}, alignment:ctr, border:thin},
+    tCell:   {font:{name:"Aptos Narrow",sz:20}, alignment:ctr, border:thin},
+    plain:   {font:{name:"Arial",sz:12}, alignment:ctr, border:thin},
+  };
+  const cell = (v,s)=>({v:(v===null||v===undefined)?"":v, t:"s", s});
+
+  const SLOT_LBL = {R:"Reading"};
+  const rowSlots = ["HR","R","L1","L2","L3","L4","L5","L6","L7","L8","L9"]; // rows 5..15
+  const rowLabel = s => s==="HR"?"Homeroom": s==="R"?"Reading":"Lesson "+s.slice(1);
+
+  DAYS.forEach(day=>{
+    const maxL = (day==="Wednesday"||day==="Friday") ? 9 : 7;
+    const gl = Object.keys(cpG[day]).sort();
+    // CP teachers per slot (flattened, group order)
+    const cpBySlot = {};
+    rowSlots.forEach(s=>{
+      const ts=[];
+      gl.forEach(g=>(cpG[day][g][s]||[]).forEach(t=>{ if(!ts.includes(t)) ts.push(t); }));
+      cpBySlot[s]=ts;
+    });
+    const nCP = Math.max(1, ...rowSlots.map(s=>cpBySlot[s].length));
+
+    const nCls = classes.length;
+    const clsStart = 4;                       // col E (0-based 4)
+    const cpStart  = clsStart + nCls*3;
+    const tStart   = cpStart + nCP;
+    const nCols    = tStart + teachers.length;
+
+    // empty grid of cells
+    const A = Array.from({length:15},()=>Array.from({length:nCols},()=>cell("",ST.plain)));
+    const merges = [];
+
+    // Row 1: title merged across A..end of class blocks
+    A[0][0] = cell(day+" ("+campus+")", ST.title);
+    for (let c=1;c<cpStart;c++) A[0][c]=cell("",ST.title);
+    merges.push({s:{r:0,c:0},e:{r:0,c:cpStart-1}});
+
+    // Row 2: class names above blocks; 'CP' over CP cols
+    classes.forEach((cls,i)=>{
+      const c0=clsStart+i*3;
+      A[1][c0]=cell(cls,ST.clsRow2); A[1][c0+1]=cell("",ST.clsRow2); A[1][c0+2]=cell("",ST.clsRow2);
+      merges.push({s:{r:1,c:c0},e:{r:1,c:c0+2}});
+    });
+    for (let j=0;j<nCP;j++) A[1][cpStart+j]=cell("CP",ST.cpMark);
+
+    // Rows 3-4: headers
+    const hdr=(r,c,v,st,r2,c2)=>{ A[r][c]=cell(v,st); merges.push({s:{r,c},e:{r:r2,c:c2}}); };
+    hdr(2,0,"Class / lesson time",ST.hdrA,3,0);
+    hdr(2,1,"Patrolling Duty",ST.hdrBig,3,1);
+    hdr(2,2,"Abreviation",ST.hdrBig,3,2);
+    hdr(2,3,"Teachers",ST.hdrBig,3,3);
+    classes.forEach((cls,i)=>{
+      const c0=clsStart+i*3;
+      A[2][c0]=cell(cls,ST.clsHdr);
+      for(const cc of [c0+1,c0+2]) A[2][cc]=cell("",ST.clsHdr);
+      for(const cc of [c0,c0+1,c0+2]) A[3][cc]=cell("",ST.clsHdr);
+      merges.push({s:{r:2,c:c0},e:{r:3,c:c0+2}});
+    });
+    for (let j=0;j<nCP;j++){ A[2][cpStart+j]=cell("",ST.cpMark); merges.push({s:{r:2,c:cpStart+j},e:{r:3,c:cpStart+j}}); }
+    teachers.forEach((t,i)=>{
+      A[2][tStart+i]=cell(hrtOf[t]||"",ST.tHdrCls);
+      A[3][tStart+i]=cell(t,ST.tHdr);
+    });
+
+    // Rows 5-15: Homeroom, Reading, L1..L9
+    rowSlots.forEach((s,ri)=>{
+      const r=4+ri;
+      A[r][0]=cell(rowLabel(s),ST.rowLbl);
+      A[r][1]=cell("",ST.abbr); A[r][2]=cell("",ST.abbr); A[r][3]=cell("",ST.abbr);
+      const show = s==="R" || (s!=="HR" && Number(s.slice(1))<=maxL);
+      classes.forEach((cls,i)=>{
+        const c0=clsStart+i*3;
+        let subj="",abbrs="",nm="";
+        if (show && s!=="HR"){
+          const ents=(D.grid[day][s]||{})[cls];
+          if (ents){
+            const subs=[],ts=[];
+            ents.forEach(([t,sub])=>{ if(!subs.includes(sub))subs.push(sub); if(!ts.includes(t))ts.push(t); });
+            subj=subs.join(" / "); abbrs=ts.join("/");
+            nm=ts.map(t=>D.names[t]||t).join(" / ");
+          }
+        }
+        A[r][c0]=cell(subj,ST.subj); A[r][c0+1]=cell(abbrs,ST.abbr); A[r][c0+2]=cell(nm,ST.name);
+      });
+      const ts = show ? cpBySlot[s] : [];
+      for (let j=0;j<nCP;j++) A[r][cpStart+j]=cell(ts[j]||"",ST.cpCell);
+      teachers.forEach((t,i)=>{
+        const v = show ? ((D.tgrid[day][t]||{})[s]||"") : "";
+        A[r][tStart+i]=cell(v,ST.tCell);
+      });
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet(A.map(row=>row.map(c=>c.v)));
+    // re-attach styles
+    A.forEach((row,r)=>row.forEach((c,cc)=>{
+      const ref=XLSX.utils.encode_cell({r,c:cc});
+      if(!ws[ref]) ws[ref]={v:"",t:"s"};
+      ws[ref].s=c.s;
+    }));
+    ws["!merges"]=merges;
+    ws["!cols"]=[{wch:25.3},{wch:17},{wch:13},{wch:13}]
+      .concat(classes.flatMap(()=>[{wch:15.3},{wch:9.3},{wch:21.3}]))
+      .concat(Array.from({length:nCP},()=>({wch:11})))
+      .concat(teachers.map(()=>({wch:13})));
+    ws["!rows"]=[{hpt:49},{hpt:49}].concat(Array.from({length:13},()=>({hpt:33})));
+    XLSX.utils.book_append_sheet(wb, ws, campus+" "+day);
+  });
+
+  // Teachers sheet (abbr -> name, like MK file)
+  const tset = new Set(teachers);
+  const trows=[["Abbreviation","Name","HR Class"]];
+  teachers.forEach(t=>trows.push([t, D.names[t]||"", hrtOf[t]||""]));
+  Object.keys(D.names).sort().forEach(t=>{ if(!tset.has(t)) trows.push([t, D.names[t], ""]); });
+  const tws=XLSX.utils.aoa_to_sheet(trows);
+  tws["!cols"]=[{wch:12},{wch:28},{wch:8}];
+  XLSX.utils.book_append_sheet(wb, tws, "Teachers");
+
+  XLSX.writeFile(wb, "2526 "+campus+" overall timetable.xlsx");
+}
+$("dlBtn").addEventListener("click", downloadExcel);
+</script>
+</body>
+</html>
